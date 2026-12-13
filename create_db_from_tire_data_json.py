@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
+import glob
 import json
 import os
 import re
 import sqlite3
+import sys
 from typing import Optional
 
 DATA_DIR = "data"
-RAW_JSON_PATH = os.path.join(DATA_DIR, "raw_tire_data.json")
+# One dump per tire type (summer, winter, ...), all merged into one DB.
+RAW_JSON_GLOB = os.path.join(DATA_DIR, "raw_tire_data_*.json")
 DB_PATH = os.path.join(DATA_DIR, "tire_data.db")
 
 def extract_tire_dimensions(tire_name: str) -> Optional[dict]:
@@ -48,12 +51,18 @@ def extract_tire_strings(obj, results=None):
     return results
 
 def main():
-    print(f"Loading {RAW_JSON_PATH}...")
-    with open(RAW_JSON_PATH, 'r', encoding='utf-8') as f:
-        data = json.load(f)
+    raw_json_paths = sorted(glob.glob(RAW_JSON_GLOB))
+    if not raw_json_paths:
+        sys.exit(f"No dumps matching {RAW_JSON_GLOB}: fetch them first (make raw_tire_data.json)")
 
-    print("Extracting tire names...")
-    tire_names = extract_tire_strings(data)
+    tire_names = []
+    for raw_json_path in raw_json_paths:
+        print(f"Loading {raw_json_path}...")
+        with open(raw_json_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+
+        print("Extracting tire names...")
+        extract_tire_strings(data, tire_names)
     print(f"Found {len(tire_names)} tire name entries")
 
     print("Parsing tire dimensions...")
@@ -70,6 +79,8 @@ def main():
                 tire_list.append(tire_info)
 
     print(f"Parsed {len(tire_list)} unique tires")
+    if not tire_list:
+        sys.exit(f"No tires found in the dumps: leaving {DB_PATH} as it is")
 
     # Sort by width, profile, diameter
     tire_list.sort(key=lambda x: (x["width"], x["profile"], x["diameter"], x["full_name"]))
@@ -77,7 +88,10 @@ def main():
     # Save to SQLite database
     print("\nSaving to SQLite database...")
     os.makedirs(DATA_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    # Build next to the real DB and swap it in at the end, so the DB on disk
+    # is always a complete one, even if this is interrupted halfway.
+    tmp_db_path = DB_PATH + ".tmp"
+    conn = sqlite3.connect(tmp_db_path)
     cursor = conn.cursor()
 
     # Rebuild from scratch so the DB reflects exactly the latest dump
@@ -111,6 +125,7 @@ def main():
     print(f"Total tires in database: {total}")
 
     conn.close()
+    os.replace(tmp_db_path, DB_PATH)
 
     # Show some examples
     print("\nFirst 5 examples:")
