@@ -1,8 +1,19 @@
-.PHONY: run raw_tire_data.json tire_data.db
+.PHONY: run test raw_tire_data.json tire_data.db
 
+PORT = 7123
+
+# The server keeps running in the background after this. Running it again
+# replaces it: whatever still listens on the port is stopped first, so the
+# server that ends up running is always the current code.
 run:
+	@fuser -s -k -TERM $(PORT)/tcp; for i in $$(seq 50); do fuser -s $(PORT)/tcp || break; sleep 0.1; done
 	uv run python serve.py &
-	firefox http://localhost:7123
+	@for i in $$(seq 100); do curl -s http://localhost:$(PORT)/ >/dev/null && break; sleep 0.1; done
+	firefox http://localhost:$(PORT)
+
+# Tests of the page, above all of how it recognizes the same tire in two sizes
+test:
+	bun test tests
 
 # The server refreshes the data by itself (at startup, then every fourth day),
 # so the two targets below are only needed for doing a step by hand.

@@ -10,6 +10,15 @@ refresh is done, and if one fails, it keeps serving the data it already has;
 the page shows how old that data is.
 
 
+# Two sizes ("2 däck")
+
+Lists the tires that are made in both of two sizes, for cars with different tires
+front and rear. Koralldata only gives a free-text name per tire, so the page works
+out brand and model from it. The rules, and the spellings they cope with, are in
+the `tire-matching` script in `tire_data.html`. `make test` tests them (needs
+[Bun](https://bun.sh)).
+
+
 # How the data is fetched
 
 Koralldata's shop is a DataFlex WebApp, and the fetch talks to it the way its

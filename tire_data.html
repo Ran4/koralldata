@@ -349,6 +349,40 @@
             line-height: 1.4;
         }
 
+        .pair-item {
+            padding: 12px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .pair-label {
+            font-weight: 700;
+            color: #667eea;
+            margin-bottom: 6px;
+        }
+
+        .pair-sizes {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .pair-tire {
+            padding: 6px 8px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            color: #333;
+            line-height: 1.4;
+        }
+
+        .pair-tire:hover {
+            background: #f8f9ff;
+        }
+
+        .pair-tire.is-favorite {
+            background: #fff9e6;
+        }
+
         .loading {
             text-align: center;
             padding: 40px;
@@ -393,64 +427,317 @@
             .tire-specs {
                 justify-content: center;
             }
+
+            .pair-sizes {
+                grid-template-columns: 1fr;
+            }
         }
     </style>
 </head>
 <body>
     <div id="root"></div>
 
+    <script id="tire-matching">
+        // ---- Recognizing the same tire in two sizes ----
+        //
+        // Koralldata only gives us a free-text name per tire and size, such as
+        // "245/45 R20 103H Goodyear EAG F1 ASY 6 XL MO SCT FP". To tell whether two
+        // of them are the same tire, the name is boiled down to brand + model:
+        //
+        //   ignored      load index and speed (103T/103H), XL, rim protection (FP),
+        //                noise foam and sealant (SIL, SCT, SEAL...), the car makers' own
+        //                markings (MO, AO, N0, *...), and the shop's season tags
+        //   kept apart   run-flat or not, studded or not, and everything that is part
+        //                of the model: PRIMACY 4 is not PRIMACY 4+, nor is PILOT ALPIN 5
+        //                the same tire as PILOT ALPIN 5 SUV
+        //
+        // When in doubt, two names are different tires.
+
+        const BRANDS = {
+            ANTARES: 'Antares', BARUM: 'Barum', BFGOODRICH: 'BFGoodrich', BRIDGESTONE: 'Bridgestone',
+            CONTI: 'Continental', CONTINENTAL: 'Continental', DUNLOP: 'Dunlop', FALKEN: 'Falken',
+            FIRESTONE: 'Firestone', GISLAVED: 'Gislaved', GOODYEAR: 'Goodyear', GREENMAX: 'Greenmax',
+            HANKOOK: 'Hankook', HIFLY: 'Hifly', KUMHO: 'Kumho', LEXANI: 'Lexani', MAXXIS: 'Maxxis',
+            MAZZINI: 'Mazzini', MICHELIN: 'Michelin', NANKANG: 'Nankang', NEXEN: 'Nexen',
+            NOKIAN: 'Nokian', NOKIANTYRES: 'Nokian', PIRELLI: 'Pirelli', POINTS: 'PointS',
+            SAILUN: 'Sailun', SENTRY: 'Sentry', VITOUR: 'Vitour', VREDESTEIN: 'Vredestein',
+            YOKOHAMA: 'Yokohama',
+        };
+
+        // Words that say nothing about which model it is
+        const NOISE = new RegExp('^(?:' + [
+            // construction, foam, sealant, rim protection, lettering, notes
+            'XL|FP|EVC|LR|RFT|SSR|ROF|EMT|FEXM|AC|SIL|SEAL|SCT|ST|KS|ELT|NC|SA|SC|FOAM|CORD|LBL|OWL|WSW',
+            'SILENT|SILENTDR|SILENTCORE|STUDSILENT|K-SILENT|CORE|TÄVLING',
+            // car makers' markings
+            '\\*|\\+|MO\\d?[A-Z]?|MO-[A-Z]|MOE(?:-S)?|AO\\d?|AOE|N-?\\d|N[A-H]\\d|RO\\d?|R0\\d?|R[12]|RE\\d|T[0-3]',
+            'LM[12]|K[1-3]|KA|ZK|J|B|I|JLR|VOL|POL|MGT\\d?|AR\\.?|AML|GOE|HN|H0|LTS|TPC|VW|CRM|A\\d\\d|DT|S[1-3]|L',
+        ].join('|') + ')$');
+
+        // Goodyear glues the markings onto the model (SUPERSPORTNA0FP, ASYSUVATJLRXLSCTFP),
+        // so there the model is picked out instead of the markings taken away.
+        const GOODYEAR_MODELS = [
+            [/EAG F1 SUPERCAR ?3 ?R?/, () => 'EAGLE F1 SUPERCAR 3 R'],
+            [/EAG F1 SUPERSP(?:ORT)? ?(RS|R)?(?=$|[ *]|XL|FP|N[A-Z]?\d|MGT|LTS|F|R\d)/, m => 'EAGLE F1 SUPERSPORT' + (m[1] ? ' ' + m[1] : '')],
+            [/EAG F1 (?:ASYM?|A(?=\d)) ?(\d)? ?(SUV)? ?(AT)?/, m => ['EAGLE F1 ASYMMETRIC', m[1], m[2], m[3]].filter(Boolean).join(' ')],
+            [/ELECTRICDRIVE ASY ?(\d)/, m => 'ELECTRICDRIVE ASYMMETRIC ' + m[1]],
+            [/EFFIGRIP (COMPACT|PERF)? ?(2)? ?(SUV)?/, m => ['EFFICIENTGRIP', m[1], m[2], m[3]].filter(Boolean).join(' ')],
+            [/UG PERF \+ ?(SUV)?/, m => 'ULTRAGRIP PERF+' + (m[1] ? ' SUV' : '')],
+            [/UG PERF (?:(SUV) )?G1/, m => 'ULTRAGRIP PERF G1' + (m[1] ? ' SUV' : '')],
+            [/UG (8|9\+?)/, m => 'ULTRAGRIP ' + m[1]],
+            [/UG PERF (\d)/, m => 'ULTRAGRIP PERF ' + m[1]],
+            [/UG ICE SUV (G\d)/, m => 'ULTRAGRIP ICE SUV ' + m[1]],
+            [/UG ICE ARCTIC ?(SUV)?/, m => 'ULTRAGRIP ICE ARCTIC' + (m[1] ? ' SUV' : '')],
+            [/UG (ICE|ARCTIC) (\d\+?) ?(SUV)?/, m => ['ULTRAGRIP', m[1], m[2], m[3]].filter(Boolean).join(' ')],
+            [/VEC 4SEAS(?:ONS)? ?(?:(SUV) )?(G\d)? ?(SUV)?/, m => ['VECTOR 4SEASONS', m[2], (m[1] || m[3]) && 'SUV'].filter(Boolean).join(' ')],
+            [/VEC (\d)(?!S)/, m => 'VECTOR ' + m[1]],
+            [/WRL (AT ADV|DURATRAC|TERRITORY) ?(RT|AT\/S|HT)?/, m => ['WRANGLER', m[1], m[2]].filter(Boolean).join(' ')],
+        ];
+
+        // Other spellings of the same model, per brand
+        const SPELLINGS = {
+            Continental: [[/VIKINGCONT/, 'VIKCONT']],
+            Dunlop: [
+                [/SPORTMAXX/, 'SPORT MAXX'], [/\bSP (?=SPORT|WINTER)/, ''], [/\bSP MAXX/, 'SPORT MAXX'],
+                [/MAXX ?GT ?/, 'MAXX GT '], [/BLURESPONSEJ/, 'BLURESPONSE'], [/3D R\b/, '3D'],
+            ],
+            Falken: [
+                [/\b(FK|ZE|SN|AS|RS)-?(\d{3})(?:A|B|CC)?(?:EC)?(?= |SUV|$)/, '$1$2 '], [/ (?:EC|ECORUN)\b/, ' '],
+                [/(HS\d\d)SUV/, '$1 SUV'], [/WPRT01/, 'WILDPEAK R/T01'],
+            ],
+            Goodyear: [
+                [/EAGLE|EAG(?=F1)/, 'EAG '], [/F1(?=SUPER)/, 'F1 '], [/SUPSPORT/, 'SUPERSPORT'], [/SUPER SP\b/, 'SUPERSP'],
+                [/EFFICIENTGRIP/, 'EFFIGRIP'], [/PERFORMANCE/, 'PERF '], [/ULTRA GRIP/, 'UG'], [/VEC4SEAS/, 'VEC 4SEAS'],
+            ],
+            Mazzini: [[/SNOWLEOPARD/, 'SNOW LEOPARD']],
+            Michelin: [
+                [/E\.PRIMACY/, 'E PRIMACY'], [/\b(E PRIMACY|CC 2)( XL)? R\b/, '$1'], [/LAT(?:I|ITUDE)? X-ICE/, 'LATITUDE X-ICE'],
+                [/^ *LA X-ICE/, 'LATITUDE X-ICE'],
+            ],
+            Nokian: [
+                [/HAKKAPELIITTA/, 'HKPL'], [/HKPLR5/, 'HKPL R5'], [/(R5|10)EV/, '$1 EV'], [/SN\.PROOF/, 'SNOWPROOF'],
+                [/HAKKA (BLACK|BLUE|GREEN) ?(\d)/, 'HAKKA $1 $2 '], [/SUVSILENT/, 'SUV SILENT'],
+                [/(NORDMAN .*)NORDMAN/, '$1'],
+            ],
+            Pirelli: [[/\bP ZERO\b/, 'P_ZERO']],
+            Yokohama: [[/C\.DRIVE ?2/, 'C.DRIVE 2'], [/SPEC-X/, 'SPEC X']],
+        };
+
+        // These brands have a code for each model, sometimes with a letter added for
+        // the version made for a certain car (V107C), and a loosely written name around it.
+        const MODEL_CODES = {
+            Kumho: /\b(?:W[IS]|HS)\d\d/,
+            Yokohama: /\b(?:V\d{3}|V61|G\d{3}|G9\d|IG\d\d|AE\d\d|ES\d\d|A\d{3}|PA\d\d)/,
+        };
+
+        // These write the model as one word, and after it only markings
+        const ONE_WORD_MODELS = ['Barum', 'Bridgestone', 'Continental', 'Firestone', 'PointS', 'Pirelli'];
+
+        // Which tire is this, regardless of size? Returns null if the name does not tell.
+        function identifyTire(fullName) {
+            let name = fullName.toUpperCase()
+                .replace(/^\s*\d{2,3}\/\d{2}\s*[RD]\s*\d{2}C?/, ' ')
+                .replace(/\(GG\)|\(OLD DOT\)|DOT[- ]?\d+/g, ' ');
+
+            const runFlat = /\b(?:RFT|SSR|ROF|EMT|MOE|AOE)\b/.test(name);
+            const studded = /\b(?:DUBB|DUBBAT|STUDSILENT)\b/.test(name);
+            const allSeason = /\bALLSEAS\b/.test(name);
+            name = name.replace(/\b(?:DUBB|DUBBAT|FRIKT|FRIKTION|NORDFRIKT|ALLSEAS)\b/g, ' ');
+
+            let brand = null;
+            name = name.replace(new RegExp('(^|\\s)(' + Object.keys(BRANDS).join('|') + ')(?=\\s|\\d|$)', 'g'), (_, before, word) => {
+                brand = brand || BRANDS[word];
+                return ' ';
+            });
+            if (!brand && /^[\s\d A-Z()]*?(?:CROSS|WINT|SPORT|PREM|ECO|ICE)CONT/.test(name)) brand = 'Continental';
+
+            name = name
+                // load index and speed: 103H, (99Y), 97 Y, 110/108S, 111Q/108Q, 100TXL, or just 99
+                .replace(/\(?\b\d{2,3}(?: ?[A-Z])?\/\d{2,3} ?[A-Z]\b\)?/g, ' ')
+                .replace(/\(?\b\d{2,3} ?[HJ-NP-Z]\)?(?=XL|\s|$)/g, ' ')
+                .replace(/^\s*\d{2,3}\s+(?=\S)/, ' ')
+                // a * is a car maker's marking, except in Hankook's i*Pike and the like
+                .replace(/I\*(?=PIKE|CEPT|CE)/g, 'I').replace(/NORD\*/g, 'NORD')
+                .replace(/\bI{1,2}\*/g, ' * ').replace(/\*/g, ' * ')
+                .replace(/\bMO1 [AB]\b/g, 'MO1')
+                .replace(/\bA\/S(?=\s|$)/g, 'ALL SEASON')
+                .replace(/\s+/g, ' ').trim();
+            for (const [spelling, usual] of SPELLINGS[brand] || []) name = name.replace(spelling, usual);
+            name = name.replace(/\s+/g, ' ').trim();
+
+            const suv = /SUV/.test(name) ? ' SUV' : '';
+            const code = MODEL_CODES[brand] && name.match(MODEL_CODES[brand]);
+            const goodyear = brand === 'Goodyear' && GOODYEAR_MODELS.find(([pattern]) => pattern.test(name));
+            let model;
+            if (code) {
+                model = code[0] + suv;
+            } else if (goodyear) {
+                model = goodyear[1](name.match(goodyear[0]));
+            } else {
+                const words = name.split(/\s+/).filter(word => word && !NOISE.test(word));
+                model = ONE_WORD_MODELS.includes(brand)
+                    ? words.slice(0, /^\d$/.test(words[1]) ? 2 : 1).join(' ')
+                    : words.join(' ');
+            }
+            // Dunlop's all-season tires are at times written with just the shop's tag
+            if (brand === 'Dunlop' && allSeason && (model === '2' || model === 'SPORT')) {
+                model = model === '2' ? 'ALL SEASON 2' : 'SPORT ALL SEASON';
+            }
+            if (!model) return null;
+
+            const label = [brand, model.replace('_', ' '), runFlat && 'run-flat', studded && 'studded'].filter(Boolean).join(' ');
+            return { brand, model, runFlat, studded, label };
+        }
+
+        // The tires that are made in both sizes: one entry per model, with every
+        // version of it in each size. A size is { width, profile, diameter }, as numbers.
+        function findTiresInBothSizes(tires, size1, size2) {
+            const inSize = (size) => {
+                const models = new Map();
+                for (const tire of tires) {
+                    if (tire.width !== size.width || tire.profile !== size.profile || tire.diameter !== size.diameter) continue;
+                    const id = identifyTire(tire.full_name);
+                    if (!id) continue;
+                    if (!models.has(id.label)) models.set(id.label, []);
+                    models.get(id.label).push(tire);
+                }
+                return models;
+            };
+
+            const models1 = inSize(size1);
+            const models2 = inSize(size2);
+            return [...models1.keys()]
+                .filter(label => models2.has(label))
+                .sort()
+                .map(label => ({ label, tires1: models1.get(label), tires2: models2.get(label) }));
+        }
+    </script>
+
     <script type="text/babel">
         const { useState, useEffect } = React;
 
+        // "today, 22:28:30", "yesterday, 22:28:30", otherwise "2026-06-15 22:28:30".
+        // sv-SE is the locale that writes dates and times the ISO 8601 way.
+        const formatDataTime = (unixSeconds) => {
+            const date = new Date(unixSeconds * 1000);
+            const day = (d) => d.toLocaleDateString('sv-SE');
+            const time = date.toLocaleTimeString('sv-SE');
+            const yesterday = new Date();
+            yesterday.setDate(yesterday.getDate() - 1);
+
+            if (day(date) === day(new Date())) return `today, ${time}`;
+            if (day(date) === day(yesterday)) return `yesterday, ${time}`;
+            return `${day(date)} ${time}`;
+        };
+
+        // The most tires listed at once; the rest of the matches are only counted.
+        const MAX_SHOWN = 1000;
+
+        // The fields to set when something is typed or pasted into a Width field. A full
+        // tire size (e.g. "245/45R20" or "245/45 R 20") is split across width, profile
+        // and diameter. Anything else is kept as-is (a plain width like "235", or partial
+        // input such as "/" while typing).
+        const fieldsFromWidth = (value) => {
+            const match = value.match(/(\d{3})\s*\/\s*(\d{2})\s*[Rr]?\s*(\d{2})/);
+            return match
+                ? { width: match[1], profile: match[2], diameter: match[3] }
+                : { width: value };
+        };
+
+        // The size as numbers, or null until all three fields are filled in
+        const completeSize = ({ width, profile, diameter }) =>
+            [width, profile, diameter].every(value => /^\d+$/.test(value))
+                ? { width: Number(width), profile: Number(profile), diameter: Number(diameter) }
+                : null;
+
+        const NO_SIZE = { width: '', profile: '', diameter: '' };
+
+        // Width, profile and diameter of one tire. onChange gets the fields to update.
+        function SizeInputs({ label, size, onChange }) {
+            return (
+                <React.Fragment>
+                    <div className="filter-group">
+                        <label>{label}Width (mm)</label>
+                        <input
+                            type="text"
+                            placeholder="e.g., 235 or 245/45R20"
+                            value={size.width}
+                            onChange={(e) => onChange(fieldsFromWidth(e.target.value))}
+                        />
+                    </div>
+
+                    <div className="filter-group">
+                        <label>{label}Profile (%)</label>
+                        <input
+                            type="number"
+                            placeholder="e.g., 35"
+                            value={size.profile}
+                            onChange={(e) => onChange({ profile: e.target.value })}
+                        />
+                    </div>
+
+                    <div className="filter-group">
+                        <label>{label}Diameter (inches)</label>
+                        <input
+                            type="number"
+                            placeholder="e.g., 19"
+                            value={size.diameter}
+                            onChange={(e) => onChange({ diameter: e.target.value })}
+                        />
+                    </div>
+                </React.Fragment>
+            );
+        }
+
         function App() {
             const [tires, setTires] = useState([]);
-            const [filteredTires, setFilteredTires] = useState([]);
             const [favorites, setFavorites] = useState([]);
             const [loading, setLoading] = useState(true);
             const [hideAllSeason, setHideAllSeason] = useState(true);
             const [dataStatus, setDataStatus] = useState(null);
-            const [filters, setFilters] = useState({
-                width: '',
-                profile: '',
-                diameter: '',
-                search: ''
-            });
+            const [filters, setFilters] = useState({ ...NO_SIZE, search: '' });
+            // "2 däck": look for tires made in both the size above and a second one
+            const [twoSizes, setTwoSizes] = useState(false);
+            const [size2, setSize2] = useState(NO_SIZE);
 
-            const fetchTires = () => {
-                setLoading(true);
-
-                // Build query parameters
-                const params = new URLSearchParams();
-
-                // Only send a numeric width; partial input like "/" or "245/45"
-                // must not reach the API, which expects an int and would 422.
-                if (/^\d+$/.test(filters.width)) params.append('width', filters.width);
-                if (filters.profile) params.append('profile', filters.profile);
-                if (filters.diameter) params.append('diameter', filters.diameter);
-                if (filters.search) params.append('search', filters.search);
-                params.append('hide_all_season', hideAllSeason);
-
-                fetch(`/api/tires?${params.toString()}`)
+            useEffect(() => {
+                // Load every tire once. Filtering then happens here in the page,
+                // without asking the server, so it is instant.
+                fetch('/api/tires?hide_all_season=false')
                     .then(response => response.json())
                     .then(data => {
-                        // The API returns an array; on a validation error it returns
-                        // an object ({detail: ...}) instead. Guard against that so a
+                        // The API returns an array; on an error it returns an
+                        // object ({detail: ...}) instead. Guard against that so a
                         // bad response can never crash the render.
-                        const list = Array.isArray(data) ? data : [];
-                        setTires(list);
-                        setFilteredTires(list);
+                        setTires(Array.isArray(data) ? data : []);
                         setLoading(false);
                     })
                     .catch(error => {
                         console.error('Error loading tire data:', error);
                         setLoading(false);
                     });
-            };
+            }, []);
 
-            useEffect(() => {
-                // Load tire data from API
-                fetchTires();
-            }, [filters, hideAllSeason]);
+            const search = filters.search.toLowerCase();
+            const matchesName = (tire) => {
+                const name = tire.full_name.toLowerCase();
+                if (search && !name.includes(search)) return false;
+                if (hideAllSeason && (name.includes('allseas') || name.includes('all season'))) return false;
+                return true;
+            };
+            const filteredTires = tires.filter(tire => {
+                // Partial input like "/" or "245/45" is not a width to filter on yet
+                if (/^\d+$/.test(filters.width) && tire.width !== Number(filters.width)) return false;
+                if (filters.profile && tire.profile !== Number(filters.profile)) return false;
+                if (filters.diameter && tire.diameter !== Number(filters.diameter)) return false;
+                return matchesName(tire);
+            });
+            const shownTires = filteredTires.slice(0, MAX_SHOWN);
+
+            const bothSizes = twoSizes && completeSize(filters) && completeSize(size2);
+            const pairs = bothSizes
+                ? findTiresInBothSizes(tires.filter(matchesName), completeSize(filters), completeSize(size2))
+                : [];
 
             useEffect(() => {
                 // The server refreshes its data from Koralldata by itself;
@@ -469,30 +756,8 @@
             };
 
             const clearFilters = () => {
-                setFilters({
-                    width: '',
-                    profile: '',
-                    diameter: '',
-                    search: ''
-                });
-            };
-
-            // Handle the Width field. If the value is a full tire size typed or
-            // pasted in (e.g. "245/45R20" or "245/45 R 20"), split it across
-            // width/profile/diameter. Otherwise keep it as-is (a plain width like
-            // "235", or partial input such as "/" while typing).
-            const handleWidthChange = (value) => {
-                const match = value.match(/(\d{3})\s*\/\s*(\d{2})\s*[Rr]?\s*(\d{2})/);
-                if (match) {
-                    setFilters(prev => ({
-                        ...prev,
-                        width: match[1],
-                        profile: match[2],
-                        diameter: match[3]
-                    }));
-                } else {
-                    setFilters(prev => ({ ...prev, width: value }));
-                }
+                setFilters({ ...NO_SIZE, search: '' });
+                setSize2(NO_SIZE);
             };
 
             const toggleFavorite = (tire) => {
@@ -535,35 +800,11 @@
                         <div className="left-column">
                             <div className="search-card">
                         <div className="filters">
-                            <div className="filter-group">
-                                <label>Width (mm)</label>
-                                <input
-                                    type="text"
-                                    placeholder="e.g., 235 or 245/45R20"
-                                    value={filters.width}
-                                    onChange={(e) => handleWidthChange(e.target.value)}
-                                />
-                            </div>
-
-                            <div className="filter-group">
-                                <label>Profile (%)</label>
-                                <input
-                                    type="number"
-                                    placeholder="e.g., 35"
-                                    value={filters.profile}
-                                    onChange={(e) => handleFilterChange('profile', e.target.value)}
-                                />
-                            </div>
-
-                            <div className="filter-group">
-                                <label>Diameter (inches)</label>
-                                <input
-                                    type="number"
-                                    placeholder="e.g., 19"
-                                    value={filters.diameter}
-                                    onChange={(e) => handleFilterChange('diameter', e.target.value)}
-                                />
-                            </div>
+                            <SizeInputs
+                                label={twoSizes ? 'Tire 1: ' : ''}
+                                size={filters}
+                                onChange={(fields) => setFilters(prev => ({ ...prev, ...fields }))}
+                            />
 
                             <div className="filter-group">
                                 <label>Search Brand/Model</label>
@@ -575,6 +816,18 @@
                                 />
                             </div>
                         </div>
+
+                        {twoSizes && (
+                            <div className="filters">
+                                <SizeInputs
+                                    label="Tire 2: "
+                                    size={size2}
+                                    onChange={(fields) => setSize2(prev => ({ ...prev, ...fields }))}
+                                />
+                                {/* An empty fourth column, to line up with the row above */}
+                                <div />
+                            </div>
+                        )}
 
                         <div className="button-group">
                             <button className="btn-clear" onClick={clearFilters}>
@@ -588,21 +841,35 @@
                                 />
                                 <label>Hide All Season</label>
                             </div>
+                            <div className="checkbox-group" onClick={() => setTwoSizes(!twoSizes)}>
+                                <input
+                                    type="checkbox"
+                                    checked={twoSizes}
+                                    onChange={() => setTwoSizes(!twoSizes)}
+                                />
+                                <label>2 däck</label>
+                            </div>
                         </div>
                     </div>
 
                             <div className="results-card">
                         <div className="stats">
-                            <div className="stats-info">
-                                Showing <span className="stats-count">{filteredTires.length.toLocaleString()}</span> tires
-                            </div>
+                            {twoSizes ? (
+                                <div className="stats-info">
+                                    Showing <span className="stats-count">{pairs.length}</span> tires made in both sizes
+                                </div>
+                            ) : (
+                                <div className="stats-info">
+                                    Showing {filteredTires.length > shownTires.length && `top ${shownTires.length} of `}<span className="stats-count">{filteredTires.length.toLocaleString()}</span> tires
+                                </div>
+                            )}
                             {dataStatus && (
                                 <div className="stats-updated">
                                     {dataStatus.refresh_error && (
                                         <span className="stats-warning" title={dataStatus.refresh_error}>⚠ Last refresh failed · </span>
                                     )}
                                     {dataStatus.data_updated_at
-                                        ? `Data from ${new Date(dataStatus.data_updated_at * 1000).toLocaleString()}`
+                                        ? `Data from ${formatDataTime(dataStatus.data_updated_at)}`
                                         : 'No data fetched yet'}
                                 </div>
                             )}
@@ -610,15 +877,44 @@
 
                         {loading ? (
                             <div className="loading">Loading tire data...</div>
-                        ) : filteredTires.length === 0 ? (
+                        ) : twoSizes && !bothSizes ? (
+                            <div className="no-results">
+                                <div className="no-results-icon">🛞</div>
+                                <h3>Enter two sizes</h3>
+                                <p>Width, profile and diameter for both tire 1 and tire 2</p>
+                            </div>
+                        ) : (twoSizes ? pairs : filteredTires).length === 0 ? (
                             <div className="no-results">
                                 <div className="no-results-icon">🔍</div>
                                 <h3>No tires found</h3>
                                 <p>Try adjusting your filters</p>
                             </div>
+                        ) : twoSizes ? (
+                            <div className="results-grid">
+                                {pairs.map(pair => (
+                                    <div key={pair.label} className="pair-item">
+                                        <div className="pair-label">{pair.label}</div>
+                                        <div className="pair-sizes">
+                                            {[pair.tires1, pair.tires2].map((versions, side) => (
+                                                <div key={side} className="pair-size">
+                                                    {versions.map(tire => (
+                                                        <div
+                                                            key={tire.full_name}
+                                                            className={`pair-tire ${isFavorite(tire) ? 'is-favorite' : ''}`}
+                                                            onClick={() => toggleFavorite(tire)}
+                                                        >
+                                                            {tire.full_name}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
                         ) : (
                             <div className="results-grid">
-                                {filteredTires.map((tire, index) => (
+                                {shownTires.map((tire, index) => (
                                     <div
                                         key={index}
                                         className={`tire-item ${isFavorite(tire) ? 'is-favorite' : ''}`}
