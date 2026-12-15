@@ -11,5 +11,8 @@ wheels/
 
 # Generated data (fetched dump + built DB)
 data/
+
+# Cars and tire setups saved on the page (cars.py). Not generated: do not delete.
+cars.json
 output.json
 .claude

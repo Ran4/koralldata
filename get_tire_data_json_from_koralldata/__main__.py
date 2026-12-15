@@ -7,12 +7,13 @@ from .koralldata_shop import fetch_tire_list
 
 DATA_DIR = "data"
 
-# The values of the shop's "Ange typ" dropdown that we fetch. It also has
+# The values of the shop's "Ange typ" dropdown that we fetch, and the season that
+# their tires get in the DB (the page knows these three). The dropdown also has
 # LLS, LLD and LLF (light truck: summer, studded, friction) and MC (motorcycle).
 TIRE_TYPES = {
     "PVS": "summer",
-    "PVD": "winter (studded)",
-    "PVF": "winter (friction)",
+    "PVD": "studded",
+    "PVF": "friction",
 }
 
 

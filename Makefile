@@ -2,18 +2,19 @@
 
 PORT = 7123
 
-# The server keeps running in the background after this. Running it again
-# replaces it: whatever still listens on the port is stopped first, so the
-# server that ends up running is always the current code.
+# The server keeps running in the background after this, and reloads itself and
+# the page when the code changes. Running it again replaces it: whatever still
+# listens on the port is stopped first.
 run:
 	@fuser -s -k -TERM $(PORT)/tcp; for i in $$(seq 50); do fuser -s $(PORT)/tcp || break; sleep 0.1; done
 	uv run python serve.py &
-	@for i in $$(seq 100); do curl -s http://localhost:$(PORT)/ >/dev/null && break; sleep 0.1; done
+	@for i in $$(seq 50); do curl -s -m 1 http://localhost:$(PORT)/ >/dev/null && break; sleep 0.2; done
 	firefox http://localhost:$(PORT)
 
-# Tests of the page, above all of how it recognizes the same tire in two sizes
+# Tests of the page (needs Bun), and of the Python side
 test:
 	bun test tests
+	uv run python -m unittest --buffer tests/test_server.py
 
 # The server refreshes the data by itself (at startup, then every fourth day),
 # so the two targets below are only needed for doing a step by hand.

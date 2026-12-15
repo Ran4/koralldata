@@ -234,3 +234,73 @@ describe('the page', () => {
         ]);
     });
 });
+
+describe('summer, winter and studded tires', () => {
+    const SUMMER = '225/45 R17 94Y Michelin PILOT SPORT 5 XL FP';
+    const FRICTION = '225/45 R17 94T XL Nokian Hkpl R5 Frikt';
+    const STUDDED = '225/45 R17 94T XL Nokian Hkpl 10 Dubb';
+    const ALL_SEASON = '225/45 R17 94W Michelin CC 2 XL FP AllSeas';
+    const open = () => openPage([SUMMER, FRICTION, STUDDED, ALL_SEASON]);
+
+    test('summer tires are shown at first', async () => {
+        const page = await open();
+        expect(page.season()).toBe('Sommardäck');
+        expect(page.toggles()).toEqual({ 'Hide All Season': true, '2 däck': false });
+        expect(page.listed()).toEqual([SUMMER]);
+    });
+    test('winter tires are shown instead, without studded ones', async () => {
+        const page = await open();
+        await page.click('Vinterdäck');
+        expect(page.season()).toBe('Vinterdäck');
+        expect(page.toggles()['Inkludera dubbdäck']).toBe(false);
+        expect(page.listed()).toEqual([FRICTION]);
+    });
+    test('and back to summer tires', async () => {
+        const page = await open();
+        await page.click('Vinterdäck');
+        await page.click('Sommardäck');
+        expect(page.season()).toBe('Sommardäck');
+        expect(page.listed()).toEqual([SUMMER]);
+    });
+    test('clicking the one that is chosen changes nothing', async () => {
+        const page = await open();
+        await page.click('Sommardäck');
+        expect(page.listed()).toEqual([SUMMER]);
+    });
+    test('winter tires with studded ones included', async () => {
+        const page = await open();
+        await page.click('Vinterdäck');
+        await page.click('Inkludera dubbdäck');
+        expect(page.listed()).toEqual([FRICTION, STUDDED]);
+        await page.click('Sommardäck');
+        expect(Object.keys(page.toggles())).not.toContain('Inkludera dubbdäck');
+        expect(page.listed()).toEqual([SUMMER]);
+    });
+    test('all-season tires follow their own toggle only', async () => {
+        const page = await open();
+        await page.click('Hide All Season');
+        expect(page.listed()).toEqual([SUMMER, ALL_SEASON]);
+        await page.click('Vinterdäck');
+        expect(page.listed()).toEqual([FRICTION, ALL_SEASON]);
+    });
+    test('the season decides, also when the name does not mention it', async () => {
+        const winter = tire('245/40 R19 98V Continental WintContTS860S XL EVc FP SSR', 'friction');
+        const studded = tire('245/60 R18 MICHELIN 105T LATITUDE X-ICE NORTH 2+ dot-14', 'studded');
+        const page = await openPage([winter, studded]);
+        expect(page.listed()).toEqual([]);
+        await page.click('Vinterdäck');
+        expect(page.listed()).toEqual([winter.full_name]);
+    });
+    test('applies to tires made in both of two sizes too', async () => {
+        const page = await openPage([SUMMER, FRICTION, STUDDED].flatMap(name => [name, name.replace('225/45', '255/40')]));
+        await page.click('2 däck');
+        await page.type('Tire 1: Width (mm)', '225/45R17');
+        await page.type('Tire 2: Width (mm)', '255/40R17');
+        const names = () => page.pairs().map(([name]) => name);
+        expect(names()).toEqual(['Michelin PILOT SPORT 5']);
+        await page.click('Vinterdäck');
+        expect(names()).toEqual(['Nokian HKPL R5']);
+        await page.click('Inkludera dubbdäck');
+        expect(names()).toEqual(['Nokian HKPL 10 studded', 'Nokian HKPL R5']);
+    });
+});

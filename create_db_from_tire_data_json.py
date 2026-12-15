@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import glob
 import json
 import os
 import re
@@ -7,9 +6,9 @@ import sqlite3
 import sys
 from typing import Optional
 
+from get_tire_data_json_from_koralldata.__main__ import TIRE_TYPES, raw_json_path
+
 DATA_DIR = "data"
-# One dump per tire type (summer, winter, ...), all merged into one DB.
-RAW_JSON_GLOB = os.path.join(DATA_DIR, "raw_tire_data_*.json")
 DB_PATH = os.path.join(DATA_DIR, "tire_data.db")
 
 # Narrower tires than this (in mm) are of no interest: they are left out of the DB.
@@ -54,27 +53,32 @@ def extract_tire_strings(obj, results=None):
     return results
 
 def main():
-    raw_json_paths = sorted(glob.glob(RAW_JSON_GLOB))
-    if not raw_json_paths:
-        sys.exit(f"No dumps matching {RAW_JSON_GLOB}: fetch them first (make raw_tire_data.json)")
+    # One dump per tire type, all merged into one DB. Which dump a tire comes from
+    # tells its season; its name does not always do that.
+    tire_names = []  # (name, season)
+    for slag, season in TIRE_TYPES.items():
+        path = raw_json_path(slag)
+        if not os.path.exists(path):
+            sys.exit(f"{path} is missing: fetch it first (make raw_tire_data.json)")
 
-    tire_names = []
-    for raw_json_path in raw_json_paths:
-        print(f"Loading {raw_json_path}...")
-        with open(raw_json_path, 'r', encoding='utf-8') as f:
+        print(f"Loading {path}...")
+        with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
 
         print("Extracting tire names...")
-        extract_tire_strings(data, tire_names)
+        tire_names += [(name, season) for name in extract_tire_strings(data)]
     print(f"Found {len(tire_names)} tire name entries")
 
     print("Parsing tire dimensions...")
     tire_list = []
     seen = set()  # Track unique combinations
 
-    for tire_name in tire_names:
+    for tire_name, season in tire_names:
         tire_info = extract_tire_dimensions(tire_name)
         if tire_info and tire_info["width"] >= MIN_WIDTH:
+            # The shop has the odd studded tire among the friction tires
+            tire_info["season"] = "studded" if "dubb" in tire_name.lower() else season
+
             # Create a unique key to avoid duplicates
             key = (tire_info["width"], tire_info["profile"], tire_info["diameter"], tire_info["full_name"])
             if key not in seen:
@@ -109,14 +113,15 @@ def main():
             profile INTEGER NOT NULL,
             diameter INTEGER NOT NULL,
             full_name TEXT NOT NULL,
+            season TEXT NOT NULL,
             UNIQUE(width, profile, diameter, full_name)
         )
     ''')
 
     # Insert data
     cursor.executemany(
-        'INSERT OR IGNORE INTO tires (width, profile, diameter, full_name) VALUES (?, ?, ?, ?)',
-        [(t['width'], t['profile'], t['diameter'], t['full_name']) for t in tire_list]
+        'INSERT OR IGNORE INTO tires (width, profile, diameter, full_name, season) VALUES (?, ?, ?, ?, ?)',
+        [(t['width'], t['profile'], t['diameter'], t['full_name'], t['season']) for t in tire_list]
     )
 
     conn.commit()
