@@ -3,47 +3,31 @@ import json
 import os
 import sys
 
-import requests
-
-from .query_templating import TIRE_TYPES, get_query_for_tire_type
+from .koralldata_shop import fetch_tire_list
 
 DATA_DIR = "data"
+
+# The values of the shop's "Ange typ" dropdown that we fetch. It also has
+# LLS, LLD and LLF (light truck: summer, studded, friction) and MC (motorcycle).
+TIRE_TYPES = {
+    "PVS": "summer",
+    "PVD": "winter (studded)",
+    "PVF": "winter (friction)",
+}
 
 
 def raw_json_path(slag: str) -> str:
     return os.path.join(DATA_DIR, f"raw_tire_data_{slag}.json")
 
 
-def get_data_dict(slag: str):
-    response = requests.post(
-        "http://shop.koralldata.se/WebServiceDispatcher.wso/CallAction/JSON",
-        headers={
-            "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
-            "Accept": "*/*",
-            "Accept-Language": "sv-SE,sv;q=0.8,en-US;q=0.5,en;q=0.3",
-            "Accept-Encoding": "gzip, deflate",
-            "Referer": "http://shop.koralldata.se/index.html?ID=SKANSTULL",
-            "Content-Type": "application/json",
-            "Origin": "http://shop.koralldata.se",
-            "Connection": "keep-alive",
-            "Cookie": "dfWebApp=D022FE1D-2A68-4E92-8318-588204DCCC7B",
-        },
-        json=get_query_for_tire_type(slag),
-        # This runs unattended, so never hang forever: (connect, read) seconds.
-        timeout=(30, 600),
-    )
-
-    if response.status_code != 200:
-        raise Exception((response.status_code, response.text))
-
-    return response.json()
-
-
-def get_tire_names(data_dict) -> list[str]:
-    tires = data_dict["Header"]["aActions"][1]["tData"]["c"]
-    assert isinstance(tires, list), tires
-
-    return [tire_data["c"][2]["c"][0]["c"][0]["v"] for tire_data in tires]
+def get_tire_rows(data_dict) -> list:
+    """The rows that the answer fills the list of tires with."""
+    for action in data_dict["Header"]["aActions"]:
+        if action["sName"] == "gridRefresh" and action["sTarget"].endswith(
+            ".oArtikelGrid"
+        ):
+            return action["tData"]["c"]
+    raise KeyError("gridRefresh of oArtikelGrid")
 
 
 def get_applied_tire_types(data_dict) -> set[str]:
@@ -62,19 +46,16 @@ def fetch_dump(slag: str):
     A request can succeed and still carry no tires at all, or tires of another
     type than the one asked for, so a 200 alone proves nothing.
     """
-    data_dict = get_data_dict(slag)
+    data_dict = fetch_tire_list(slag)
 
     try:
-        tire_count = len(get_tire_names(data_dict))
+        tire_count = len(get_tire_rows(data_dict))
         applied_types = get_applied_tire_types(data_dict)
-    except (KeyError, IndexError, TypeError, AssertionError) as e:
+    except (KeyError, IndexError, TypeError) as e:
         sys.exit(f"Unexpected response from Koralldata for {slag}: {e!r}")
 
     if tire_count == 0:
-        sys.exit(
-            f"Koralldata returned no tires for {slag}. The captured session has"
-            " probably expired: paste a new capture into requestbody.json."
-        )
+        sys.exit(f"Koralldata returned no tires for {slag}")
     if applied_types != {slag}:
         sys.exit(
             f"Asked Koralldata for {slag} tires, but it answered for"
@@ -94,7 +75,7 @@ def main():
         print(f"Fetching {description} tires ({slag}) from Koralldata...")
         data_dict = fetch_dump(slag)
         with open(raw_json_path(slag) + ".tmp", "w") as f:
-            f.write(json.dumps(data_dict, indent=4))
+            json.dump(data_dict, f)
 
     for slag in TIRE_TYPES:
         raw_path = raw_json_path(slag)

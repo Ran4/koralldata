@@ -12,6 +12,9 @@ DATA_DIR = "data"
 RAW_JSON_GLOB = os.path.join(DATA_DIR, "raw_tire_data_*.json")
 DB_PATH = os.path.join(DATA_DIR, "tire_data.db")
 
+# Narrower tires than this (in mm) are of no interest: they are left out of the DB.
+MIN_WIDTH = 165
+
 def extract_tire_dimensions(tire_name: str) -> Optional[dict]:
     """Extract width, profile, and diameter from tire name."""
     # Pattern: width/profile R diameter (e.g., "235/35 R19")
@@ -71,14 +74,14 @@ def main():
 
     for tire_name in tire_names:
         tire_info = extract_tire_dimensions(tire_name)
-        if tire_info:
+        if tire_info and tire_info["width"] >= MIN_WIDTH:
             # Create a unique key to avoid duplicates
             key = (tire_info["width"], tire_info["profile"], tire_info["diameter"], tire_info["full_name"])
             if key not in seen:
                 seen.add(key)
                 tire_list.append(tire_info)
 
-    print(f"Parsed {len(tire_list)} unique tires")
+    print(f"Parsed {len(tire_list)} unique tires of width {MIN_WIDTH} or more")
     if not tire_list:
         sys.exit(f"No tires found in the dumps: leaving {DB_PATH} as it is")
 
